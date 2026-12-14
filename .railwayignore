@@ -1,0 +1,15 @@
+.venv/
+.env
+data/audio/
+data/pages/
+data/debug_p6/
+data/raw_qr.json
+data/scanned_qr.json
+data/deep_qr_audit.json
+data/catalog_verified.json
+colab/
+scripts/
+__pycache__/
+*.pyc
+bot_users.db
+requirements.txt
