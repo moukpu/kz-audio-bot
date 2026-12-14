@@ -1,4 +1,4 @@
-"""Storage layer for textbook transcripts and per-user classifier preferences."""
+"""Storage layer for textbook transcripts and per-user classifier + pagination preferences."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ USER_DB_SQLITE = ROOT / "bot_users.db"
 
 
 class UserPrefs:
-    """Stores each Telegram user's chosen classifier mode ('page' or 'lesson')."""
+    """Stores each Telegram user's classifier mode ('page' or 'lesson') and saved menu_offset."""
 
     def __init__(self, db_path: Path = USER_DB_SQLITE) -> None:
         self.db_path = db_path
@@ -22,17 +22,20 @@ class UserPrefs:
                 """
                 CREATE TABLE IF NOT EXISTS user_prefs (
                     user_id INTEGER PRIMARY KEY,
-                    mode TEXT NOT NULL DEFAULT 'page'
+                    mode TEXT NOT NULL DEFAULT 'page',
+                    menu_offset INTEGER NOT NULL DEFAULT 0
                 )
                 """
             )
+            # Safe migration if DB was created before menu_offset existed
+            cols = {row[1] for row in conn.execute("PRAGMA table_info(user_prefs)").fetchall()}
+            if "menu_offset" not in cols:
+                conn.execute("ALTER TABLE user_prefs ADD COLUMN menu_offset INTEGER NOT NULL DEFAULT 0")
             conn.commit()
 
     def get_mode(self, user_id: int) -> str:
         with sqlite3.connect(self.db_path) as conn:
-            row = conn.execute(
-                "SELECT mode FROM user_prefs WHERE user_id = ?", (user_id,)
-            ).fetchone()
+            row = conn.execute("SELECT mode FROM user_prefs WHERE user_id = ?", (user_id,)).fetchone()
             return row[0] if row else "page"
 
     def set_mode(self, user_id: int, mode: str) -> None:
@@ -41,8 +44,8 @@ class UserPrefs:
         with sqlite3.connect(self.db_path) as conn:
             conn.execute(
                 """
-                INSERT INTO user_prefs (user_id, mode) VALUES (?, ?)
-                ON CONFLICT(user_id) DO UPDATE SET mode = excluded.mode
+                INSERT INTO user_prefs (user_id, mode, menu_offset) VALUES (?, ?, 0)
+                ON CONFLICT(user_id) DO UPDATE SET mode = excluded.mode, menu_offset = 0
                 """,
                 (user_id, mode),
             )
@@ -52,6 +55,23 @@ class UserPrefs:
         new_mode = "lesson" if self.get_mode(user_id) == "page" else "page"
         self.set_mode(user_id, new_mode)
         return new_mode
+
+    def get_offset(self, user_id: int) -> int:
+        with sqlite3.connect(self.db_path) as conn:
+            row = conn.execute("SELECT menu_offset FROM user_prefs WHERE user_id = ?", (user_id,)).fetchone()
+            return int(row[0]) if row else 0
+
+    def set_offset(self, user_id: int, offset: int) -> None:
+        offset = max(0, int(offset))
+        with sqlite3.connect(self.db_path) as conn:
+            conn.execute(
+                """
+                INSERT INTO user_prefs (user_id, mode, menu_offset) VALUES (?, 'page', ?)
+                ON CONFLICT(user_id) DO UPDATE SET menu_offset = excluded.menu_offset
+                """,
+                (user_id, offset),
+            )
+            conn.commit()
 
 
 class TranscriptCatalog:
