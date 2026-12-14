@@ -6,14 +6,15 @@ import asyncio
 import html
 import logging
 import os
+import time
 from pathlib import Path
 
 from aiogram import Bot, Dispatcher, F
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
-from aiogram.exceptions import TelegramBadRequest
+from aiogram.exceptions import TelegramBadRequest, TelegramRetryAfter
 from aiogram.filters import CommandStart
-from aiogram.types import CallbackQuery, FSInputFile, InlineKeyboardButton, InlineKeyboardMarkup, Message
+from aiogram.types import CallbackQuery, ErrorEvent, FSInputFile, InlineKeyboardButton, InlineKeyboardMarkup, Message
 from dotenv import load_dotenv
 
 from storage import MultiPartCatalog, UserPrefs
@@ -28,6 +29,7 @@ LESSONS_PER_VIEW = 8
 prefs = UserPrefs()
 catalog = MultiPartCatalog()
 dp = Dispatcher()
+_audio_cooldown: dict[int, float] = {}
 
 
 def mode_label(mode: str) -> str:
@@ -252,6 +254,13 @@ async def cb_item(cb: CallbackQuery) -> None:
 
 @dp.callback_query(F.data.startswith("audio:"))
 async def cb_audio(cb: CallbackQuery) -> None:
+    uid = cb.from_user.id
+    now = time.monotonic()
+    if now - _audio_cooldown.get(uid, 0.0) < 2.0:
+        await cb.answer("Подожди секунду...")
+        return
+    _audio_cooldown[uid] = now
+
     _, p_str, tid_str = cb.data.split(":")
     part, tid = int(p_str), int(tid_str)
     item = catalog.get_item(part, tid)
@@ -336,10 +345,23 @@ async def handle_text_query(message: Message) -> None:
     )
 
 
+@dp.errors()
+async def on_error(event: ErrorEvent) -> bool:
+    exc = event.exception
+    if isinstance(exc, TelegramRetryAfter):
+        logging.warning("Telegram flood limit: retry after %ss", exc.retry_after)
+        await asyncio.sleep(min(exc.retry_after, 5))
+        return True
+    if isinstance(exc, TelegramBadRequest) and "query is too old" in str(exc).lower():
+        return True
+    logging.exception("Unhandled bot error: %s", exc)
+    return True
+
+
 async def main() -> None:
-    logging.basicConfig(level=logging.INFO)
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     bot = Bot(token=BOT_TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
-    await dp.start_polling(bot)
+    await dp.start_polling(bot, drop_pending_updates=True)
 
 
 if __name__ == "__main__":
