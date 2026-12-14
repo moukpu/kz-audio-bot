@@ -1,4 +1,4 @@
-"""Minimalist Telegram bot for Kazakh textbook (Part 1 + Part 2) audio & transcripts."""
+"""Minimalist Telegram bot for Kazakh textbook (Part 1 + Part 2) with native Telegram button styles."""
 
 from __future__ import annotations
 
@@ -31,7 +31,7 @@ dp = Dispatcher()
 
 
 def mode_label(mode: str) -> str:
-    return "📄 По страницам" if mode == "page" else "📚 По урокам"
+    return "По страницам" if mode == "page" else "По урокам"
 
 
 def part_label(part: int) -> str:
@@ -69,33 +69,40 @@ def build_main_keyboard(user_id: int, offset: int | None = None) -> InlineKeyboa
         total = len(pc.lessons)
         slice_lessons = pc.lessons[offset : offset + step]
         for idx, lesson_name in enumerate(slice_lessons, start=offset):
-            short = lesson_name if len(lesson_name) <= 44 else lesson_name[:41] + "..."
+            short = lesson_name if len(lesson_name) <= 44 else lesson_name[:41] + "…"
             rows.append([InlineKeyboardButton(text=short, callback_data=f"lesson:{part}:{idx}")])
 
     cur_pg = (offset // step) + 1
     total_pgs = max(1, (total + step - 1) // step)
     nav: list[InlineKeyboardButton] = []
     if offset > 0:
-        nav.append(InlineKeyboardButton(text="⬅️", callback_data=f"menu:{max(0, offset - step)}"))
+        nav.append(InlineKeyboardButton(text="‹ Назад", callback_data=f"menu:{max(0, offset - step)}"))
     if total_pgs > 1:
         nav.append(InlineKeyboardButton(text=f"{cur_pg} / {total_pgs}", callback_data="noop"))
     if offset + step < total:
-        nav.append(InlineKeyboardButton(text="➡️", callback_data=f"menu:{offset + step}"))
+        nav.append(InlineKeyboardButton(text="Далее ›", callback_data=f"menu:{offset + step}"))
     if nav:
         rows.append(nav)
 
-    # Part 1 / Part 2 switcher row
-    p1_txt = "• 1-я часть •" if part == 1 else "1-я часть"
-    p2_txt = "• 2-я часть •" if part == 2 else "2-я часть"
+    # Native colored active part button (primary = blue, default = neutral)
     rows.append(
         [
-            InlineKeyboardButton(text=p1_txt, callback_data="part:1"),
-            InlineKeyboardButton(text=p2_txt, callback_data="part:2"),
+            InlineKeyboardButton(
+                text="1-я часть",
+                callback_data="part:1",
+                style="primary" if part == 1 else None,
+            ),
+            InlineKeyboardButton(
+                text="2-я часть",
+                callback_data="part:2",
+                style="primary" if part == 2 else None,
+            ),
         ]
     )
 
-    switch_text = "📚 По урокам" if mode == "page" else "📄 По страницам"
-    rows.append([InlineKeyboardButton(text=f"🔀 {switch_text}", callback_data="toggle_mode")])
+    # Native green toggle button for view mode
+    switch_text = "Переключить: По урокам" if mode == "page" else "Переключить: По страницам"
+    rows.append([InlineKeyboardButton(text=switch_text, callback_data="toggle_mode", style="success")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
@@ -110,7 +117,7 @@ def build_task_list_keyboard(items: list[dict], user_id: int, show_part_tag: boo
         else:
             label = f"{prefix}{item['task']} · стр. {item.get('printed_page', '?')}"
         rows.append([InlineKeyboardButton(text=label[:60], callback_data=f"item:{p}:{item['id']}")])
-    rows.append([InlineKeyboardButton(text="⬅️ Назад", callback_data=f"menu:{saved_offset}")])
+    rows.append([InlineKeyboardButton(text="‹ К списку", callback_data=f"menu:{saved_offset}")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
@@ -118,8 +125,8 @@ def build_item_keyboard(part: int, item_id: int, user_id: int) -> InlineKeyboard
     saved_offset = prefs.get_offset(user_id)
     return InlineKeyboardMarkup(
         inline_keyboard=[
-            [InlineKeyboardButton(text="🎧 Скачать аудио", callback_data=f"audio:{part}:{item_id}")],
-            [InlineKeyboardButton(text="⬅️ Назад", callback_data=f"menu:{saved_offset}")],
+            [InlineKeyboardButton(text="Скачать аудио", callback_data=f"audio:{part}:{item_id}", style="primary")],
+            [InlineKeyboardButton(text="‹ К списку", callback_data=f"menu:{saved_offset}")],
         ]
     )
 
@@ -139,7 +146,7 @@ def format_item_text(item: dict) -> str:
 
 
 def menu_header(part: int, mode: str) -> str:
-    return f"🎧 <b>Аудио-тексты</b> · {part_label(part)}\n{mode_label(mode)}"
+    return f"<b>Аудио-тексты</b> · {part_label(part)}\n{mode_label(mode)}"
 
 
 async def safe_edit(message: Message, text: str, reply_markup: InlineKeyboardMarkup | None = None) -> None:
@@ -294,7 +301,6 @@ async def handle_text_query(message: Message) -> None:
 
     if query.isdigit():
         page_num = int(query)
-        # Check current part first; if also/only in other part, handle cleanly
         in_cur = catalog.get(cur_part).by_page.get(page_num, [])
         other_part = 2 if cur_part == 1 else 1
         in_other = catalog.get(other_part).by_page.get(page_num, [])
