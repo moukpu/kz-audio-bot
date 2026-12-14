@@ -7,6 +7,7 @@ RUN pip install --no-cache-dir -r requirements-bot.txt
 
 COPY bot/ ./bot/
 COPY data/transcripts_db.json ./data/transcripts_db.json
+COPY data/audio/ ./data/audio/
 
 ENV PYTHONUNBUFFERED=1
 

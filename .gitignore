@@ -1,6 +1,5 @@
 .venv/
 .env
-data/audio/
 data/pages/
 data/debug_p6/
 data/raw_qr.json
@@ -16,3 +15,4 @@ bot_users.db
 requirements.txt
 review_app/
 data/review_marks.json
+data/word_timings.json

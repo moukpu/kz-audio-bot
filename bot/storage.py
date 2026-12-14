@@ -1,19 +1,20 @@
-"""Storage layer for textbook transcripts and per-user classifier + pagination preferences."""
+"""Storage layer for textbook transcripts, per-user preferences, and Telegram audio file_id cache."""
 
 from __future__ import annotations
 
 import json
 import sqlite3
 from collections import defaultdict
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_DB_JSON = ROOT / "data" / "transcripts_db.json"
+AUDIO_DIR = ROOT / "data" / "audio"
 USER_DB_SQLITE = ROOT / "bot_users.db"
 
 
 class UserPrefs:
-    """Stores each Telegram user's classifier mode ('page' or 'lesson') and saved menu_offset."""
+    """Stores each Telegram user's classifier mode, saved pagination offset, and cached audio file_ids."""
 
     def __init__(self, db_path: Path = USER_DB_SQLITE) -> None:
         self.db_path = db_path
@@ -27,7 +28,14 @@ class UserPrefs:
                 )
                 """
             )
-            # Safe migration if DB was created before menu_offset existed
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS audio_cache (
+                    track_id INTEGER PRIMARY KEY,
+                    file_id TEXT NOT NULL
+                )
+                """
+            )
             cols = {row[1] for row in conn.execute("PRAGMA table_info(user_prefs)").fetchall()}
             if "menu_offset" not in cols:
                 conn.execute("ALTER TABLE user_prefs ADD COLUMN menu_offset INTEGER NOT NULL DEFAULT 0")
@@ -73,6 +81,22 @@ class UserPrefs:
             )
             conn.commit()
 
+    def get_audio_file_id(self, track_id: int) -> str | None:
+        with sqlite3.connect(self.db_path) as conn:
+            row = conn.execute("SELECT file_id FROM audio_cache WHERE track_id = ?", (track_id,)).fetchone()
+            return row[0] if row else None
+
+    def set_audio_file_id(self, track_id: int, file_id: str) -> None:
+        with sqlite3.connect(self.db_path) as conn:
+            conn.execute(
+                """
+                INSERT INTO audio_cache (track_id, file_id) VALUES (?, ?)
+                ON CONFLICT(track_id) DO UPDATE SET file_id = excluded.file_id
+                """,
+                (track_id, file_id),
+            )
+            conn.commit()
+
 
 class TranscriptCatalog:
     """Loads transcripts_db.json and indexes entries by page and by lesson."""
@@ -103,6 +127,10 @@ class TranscriptCatalog:
             tid = int(item["id"])
             page = int(item.get("printed_page") or item.get("pdf_page") or 0)
             lesson = str(item.get("lesson") or f"Стр. {page}").strip()
+            raw_audio = str(item.get("audio_file") or "")
+            audio_name = PureWindowsPath(raw_audio).name if raw_audio else ""
+            item["resolved_audio_path"] = str(AUDIO_DIR / audio_name) if audio_name else ""
+
             self.items.append(item)
             self.by_id[tid] = item
             self.by_page[page].append(item)

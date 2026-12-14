@@ -1,8 +1,4 @@
-"""Telegram bot for Kazakh textbook SoundCloud audio transcriptions.
-
-Edits messages in place (no chat spam) and remembers each user's classifier mode
-and inline pagination page so returning from any audio goes back to the exact page.
-"""
+"""Minimalist Telegram bot for Kazakh textbook audio & transcripts."""
 
 from __future__ import annotations
 
@@ -17,7 +13,7 @@ from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
 from aiogram.exceptions import TelegramBadRequest
 from aiogram.filters import Command, CommandStart
-from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
+from aiogram.types import CallbackQuery, FSInputFile, InlineKeyboardButton, InlineKeyboardMarkup, Message
 from dotenv import load_dotenv
 
 from storage import TranscriptCatalog, UserPrefs
@@ -35,7 +31,7 @@ dp = Dispatcher()
 
 
 def mode_label(mode: str) -> str:
-    return "📄 По страницам" if mode == "page" else "📚 По урокам и тапсырма"
+    return "📄 По страницам" if mode == "page" else "📚 По урокам"
 
 
 def clamp_offset(mode: str, offset: int) -> int:
@@ -54,42 +50,36 @@ def build_main_keyboard(user_id: int, offset: int | None = None) -> InlineKeyboa
     offset = clamp_offset(mode, offset)
 
     rows: list[list[InlineKeyboardButton]] = []
-    if not catalog.items:
-        rows.append([InlineKeyboardButton(text="🔄 Проверить базу", callback_data="reload")])
-        return InlineKeyboardMarkup(inline_keyboard=rows)
-
     if mode == "page":
         step = PAGES_PER_VIEW
         total = len(catalog.pages)
         slice_pages = catalog.pages[offset : offset + step]
         for i in range(0, len(slice_pages), 3):
-            row = [
-                InlineKeyboardButton(text=f"Стр. {p}", callback_data=f"page:{p}")
-                for p in slice_pages[i : i + 3]
-            ]
-            rows.append(row)
+            rows.append(
+                [InlineKeyboardButton(text=f"Стр. {p}", callback_data=f"page:{p}") for p in slice_pages[i : i + 3]]
+            )
     else:
         step = LESSONS_PER_VIEW
         total = len(catalog.lessons)
         slice_lessons = catalog.lessons[offset : offset + step]
         for idx, lesson_name in enumerate(slice_lessons, start=offset):
-            short = lesson_name if len(lesson_name) <= 42 else lesson_name[:39] + "..."
-            rows.append([InlineKeyboardButton(text=f"📖 {short}", callback_data=f"lesson:{idx}")])
+            short = lesson_name if len(lesson_name) <= 44 else lesson_name[:41] + "..."
+            rows.append([InlineKeyboardButton(text=short, callback_data=f"lesson:{idx}")])
 
     cur_pg = (offset // step) + 1
     total_pgs = max(1, (total + step - 1) // step)
     nav: list[InlineKeyboardButton] = []
     if offset > 0:
-        nav.append(InlineKeyboardButton(text="⬅️ Назад", callback_data=f"menu:{max(0, offset - step)}"))
+        nav.append(InlineKeyboardButton(text="⬅️", callback_data=f"menu:{max(0, offset - step)}"))
     if total_pgs > 1:
-        nav.append(InlineKeyboardButton(text=f"· {cur_pg}/{total_pgs} ·", callback_data="noop"))
+        nav.append(InlineKeyboardButton(text=f"{cur_pg} / {total_pgs}", callback_data="noop"))
     if offset + step < total:
-        nav.append(InlineKeyboardButton(text="Вперёд ➡️", callback_data=f"menu:{offset + step}"))
+        nav.append(InlineKeyboardButton(text="➡️", callback_data=f"menu:{offset + step}"))
     if nav:
         rows.append(nav)
 
-    other_label = "📚 Переключить на: Уроки и тапсырма" if mode == "page" else "📄 Переключить на: Страницы"
-    rows.append([InlineKeyboardButton(text=other_label, callback_data="toggle_mode")])
+    switch_text = "📚 По урокам" if mode == "page" else "📄 По страницам"
+    rows.append([InlineKeyboardButton(text=f"🔀 {switch_text}", callback_data="toggle_mode")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
@@ -99,11 +89,11 @@ def build_task_list_keyboard(items: list[dict], user_id: int) -> InlineKeyboardM
     rows: list[list[InlineKeyboardButton]] = []
     for item in items:
         if mode == "page":
-            label = f"📝 {item['task']} ({item['lesson'][:24]})"
+            label = f"{item['task']} · {item.get('short_lesson', item['lesson'])[:30]}"
         else:
-            label = f"📝 {item['task']} (стр. {item.get('printed_page', '?')})"
+            label = f"{item['task']} · стр. {item.get('printed_page', '?')}"
         rows.append([InlineKeyboardButton(text=label[:60], callback_data=f"item:{item['id']}")])
-    rows.append([InlineKeyboardButton(text="⬅️ Назад к списку", callback_data=f"menu:{saved_offset}")])
+    rows.append([InlineKeyboardButton(text="⬅️ Назад", callback_data=f"menu:{saved_offset}")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
@@ -111,29 +101,26 @@ def build_item_keyboard(item_id: int, user_id: int) -> InlineKeyboardMarkup:
     saved_offset = prefs.get_offset(user_id)
     return InlineKeyboardMarkup(
         inline_keyboard=[
-            [InlineKeyboardButton(text="🤖 Черновики агентов", callback_data=f"drafts:{item_id}")],
-            [InlineKeyboardButton(text="⬅️ Назад к списку", callback_data=f"menu:{saved_offset}")],
+            [InlineKeyboardButton(text="🎧 Скачать аудио", callback_data=f"audio:{item_id}")],
+            [InlineKeyboardButton(text="⬅️ Назад", callback_data=f"menu:{saved_offset}")],
         ]
     )
 
 
 def format_item_text(item: dict) -> str:
     page = item.get("printed_page") or item.get("pdf_page")
-    lesson = html.escape(str(item.get("lesson", "")))
+    lesson = html.escape(str(item.get("short_lesson") or item.get("lesson", "")))
     task = html.escape(str(item.get("task", "")))
-    url = html.escape(str(item.get("url", "")))
-    text = html.escape(str(item.get("final_text") or "Текст не расшифрован."))
+    text = html.escape(str(item.get("final_text") or ""))
 
     return (
-        f"📄 <b>Стр. {page}</b> | 📚 <b>{lesson}</b>\n"
-        f"📝 <b>{task}</b>\n"
-        f"🔗 <a href=\"{url}\">Оригинал на SoundCloud</a>\n\n"
+        f"<b>Стр. {page} · {task}</b>\n"
+        f"{lesson}\n\n"
         f"<blockquote>{text}</blockquote>"
     )
 
 
 async def safe_edit(message: Message, text: str, reply_markup: InlineKeyboardMarkup | None = None) -> None:
-    """Edit message in place; ignore 'message is not modified' errors."""
     if len(text) > 4050:
         text = text[:4040] + "…"
     try:
@@ -149,9 +136,8 @@ async def cmd_start(message: Message) -> None:
     mode = prefs.get_mode(uid)
     offset = prefs.get_offset(uid)
     await message.answer(
-        f"👋 Привет! Здесь все аудио-тексты из учебника казахского языка.\n"
-        f"Текущий классификатор: <b>{mode_label(mode)}</b>\n\n"
-        f"💡 Можно просто написать номер страницы (например <code>144</code>) или слово для поиска.",
+        f"🎧 <b>Аудио-тексты учебника</b>\n"
+        f"{mode_label(mode)} · или просто напиши номер страницы (напр. <code>144</code>)",
         reply_markup=build_main_keyboard(uid, offset),
     )
 
@@ -161,18 +147,8 @@ async def cmd_mode(message: Message) -> None:
     uid = message.from_user.id
     new_mode = prefs.toggle_mode(uid)
     await message.answer(
-        f"🔀 Классификатор переключён: <b>{mode_label(new_mode)}</b>",
+        f"🎧 <b>Аудио-тексты учебника</b>\n{mode_label(new_mode)}",
         reply_markup=build_main_keyboard(uid, 0),
-    )
-
-
-@dp.message(Command("reload"))
-async def cmd_reload(message: Message) -> None:
-    uid = message.from_user.id
-    cnt = catalog.reload()
-    await message.answer(
-        f"🔄 База обновлена: загружено <b>{cnt}</b> аудио-заданий.",
-        reply_markup=build_main_keyboard(uid),
     )
 
 
@@ -181,26 +157,14 @@ async def cb_noop(cb: CallbackQuery) -> None:
     await cb.answer()
 
 
-@dp.callback_query(F.data == "reload")
-async def cb_reload(cb: CallbackQuery) -> None:
-    uid = cb.from_user.id
-    cnt = catalog.reload()
-    await cb.answer(f"Загружено {cnt} записей")
-    await safe_edit(
-        cb.message,
-        f"🔄 База: <b>{cnt}</b> аудио-заданий.\nРежим: <b>{mode_label(prefs.get_mode(uid))}</b>",
-        reply_markup=build_main_keyboard(uid),
-    )
-
-
 @dp.callback_query(F.data == "toggle_mode")
 async def cb_toggle_mode(cb: CallbackQuery) -> None:
     uid = cb.from_user.id
     new_mode = prefs.toggle_mode(uid)
-    await cb.answer(f"Режим: {mode_label(new_mode)}")
+    await cb.answer(mode_label(new_mode))
     await safe_edit(
         cb.message,
-        f"📚 Выбери задание ({mode_label(new_mode)}):",
+        f"🎧 <b>Аудио-тексты учебника</b>\n{mode_label(new_mode)}",
         reply_markup=build_main_keyboard(uid, 0),
     )
 
@@ -214,7 +178,7 @@ async def cb_menu(cb: CallbackQuery) -> None:
     prefs.set_offset(uid, offset)
     await safe_edit(
         cb.message,
-        f"📚 Выбери задание ({mode_label(mode)}):",
+        f"🎧 <b>Аудио-тексты учебника</b>\n{mode_label(mode)}",
         reply_markup=build_main_keyboard(uid, offset),
     )
     await cb.answer()
@@ -226,14 +190,14 @@ async def cb_page(cb: CallbackQuery) -> None:
     page_num = int(cb.data.split(":")[1])
     items = catalog.by_page.get(page_num, [])
     if not items:
-        await cb.answer("На этой странице нет аудио", show_alert=True)
+        await cb.answer("Нет аудио на этой странице", show_alert=True)
         return
     if len(items) == 1:
         await safe_edit(cb.message, format_item_text(items[0]), reply_markup=build_item_keyboard(items[0]["id"], uid))
     else:
         await safe_edit(
             cb.message,
-            f"📄 <b>Страница {page_num}</b> — выбери задание:",
+            f"<b>Стр. {page_num}</b>",
             reply_markup=build_task_list_keyboard(items, uid),
         )
     await cb.answer()
@@ -253,7 +217,7 @@ async def cb_lesson(cb: CallbackQuery) -> None:
     else:
         await safe_edit(
             cb.message,
-            f"📖 <b>{html.escape(lesson_name)}</b>\nВыбери тапсырма:",
+            f"<b>{html.escape(lesson_name)}</b>",
             reply_markup=build_task_list_keyboard(items, uid),
         )
     await cb.answer()
@@ -265,46 +229,56 @@ async def cb_item(cb: CallbackQuery) -> None:
     tid = int(cb.data.split(":")[1])
     item = catalog.by_id.get(tid)
     if not item:
-        await cb.answer("Задание не найдено", show_alert=True)
+        await cb.answer("Не найдено", show_alert=True)
         return
     await safe_edit(cb.message, format_item_text(item), reply_markup=build_item_keyboard(tid, uid))
     await cb.answer()
 
 
-@dp.callback_query(F.data.startswith("drafts:"))
-async def cb_drafts(cb: CallbackQuery) -> None:
-    uid = cb.from_user.id
+@dp.callback_query(F.data.startswith("audio:"))
+async def cb_audio(cb: CallbackQuery) -> None:
     tid = int(cb.data.split(":")[1])
     item = catalog.by_id.get(tid)
-    if not item or not item.get("agents"):
-        await cb.answer("Черновиков нет", show_alert=True)
+    if not item:
+        await cb.answer("Аудио не найдено", show_alert=True)
         return
-    lines = [f"🤖 <b>Черновики агентов (стр. {item.get('printed_page')})</b>\n"]
-    for name, txt in item["agents"].items():
-        lines.append(f"<b>{html.escape(name)}:</b>\n{html.escape(str(txt)[:700])}\n")
-    kb = InlineKeyboardMarkup(
-        inline_keyboard=[
-            [InlineKeyboardButton(text="⬅️ Назад к чистому тексту", callback_data=f"item:{tid}")],
-            [InlineKeyboardButton(text="📋 К списку", callback_data=f"menu:{prefs.get_offset(uid)}")],
-        ]
+
+    page = item.get("printed_page") or item.get("pdf_page")
+    task = item.get("task", "")
+    title = f"Стр. {page} · {task}"
+    performer = item.get("short_lesson") or "Қазақ тілі"
+
+    cached_id = prefs.get_audio_file_id(tid)
+    if cached_id:
+        await cb.answer("Отправляю аудио...")
+        await cb.message.answer_audio(audio=cached_id, title=title, performer=performer)
+        return
+
+    audio_path = Path(item.get("resolved_audio_path") or "")
+    if not audio_path.exists():
+        await cb.answer("Аудиофайл не найден на сервере", show_alert=True)
+        return
+
+    await cb.answer("Загружаю аудио...")
+    sent = await cb.message.answer_audio(
+        audio=FSInputFile(audio_path, filename=f"str_{page}_{audio_path.name}"),
+        title=title,
+        performer=performer,
     )
-    await safe_edit(cb.message, "\n".join(lines), reply_markup=kb)
-    await cb.answer()
+    if sent.audio and sent.audio.file_id:
+        prefs.set_audio_file_id(tid, sent.audio.file_id)
 
 
 @dp.message(F.text)
 async def handle_text_query(message: Message) -> None:
     uid = message.from_user.id
     query = (message.text or "").strip()
-    if not catalog.items:
-        await message.answer("База ещё не загружена.")
-        return
 
     if query.isdigit():
         page_num = int(query)
         items = catalog.by_page.get(page_num, [])
         if not items:
-            await message.answer(f"На странице {page_num} аудио-заданий не найдено.")
+            await message.answer(f"На странице {page_num} аудио нет.")
             return
         if len(items) == 1:
             await message.answer(
@@ -314,7 +288,7 @@ async def handle_text_query(message: Message) -> None:
             )
         else:
             await message.answer(
-                f"📄 <b>Страница {page_num}</b> — выбери задание:",
+                f"<b>Стр. {page_num}</b>",
                 reply_markup=build_task_list_keyboard(items, uid),
             )
         return
@@ -328,11 +302,11 @@ async def handle_text_query(message: Message) -> None:
         or q_low in str(it.get("final_text", "")).lower()
     ]
     if not matches:
-        await message.answer("Ничего не нашёл. Попробуй ввести номер страницы (например <code>144</code>) или другое слово.")
+        await message.answer("Ничего не найдено. Введи номер страницы (напр. <code>144</code>).")
         return
 
     await message.answer(
-        f"🔎 Найдено совпадений: <b>{len(matches)}</b>",
+        f"Найдено: <b>{len(matches)}</b>",
         reply_markup=build_task_list_keyboard(matches[:10], uid),
     )
 
