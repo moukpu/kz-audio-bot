@@ -16,3 +16,9 @@ requirements.txt
 review_app/
 data/review_marks.json
 data/word_timings.json
+data/part2/pages/
+data/part2/pages_hi/
+data/part2/qr_audit.json
+data/part2/catalog_verified.json
+data/part2/word_timings.json
+data/part2/review_marks.json
