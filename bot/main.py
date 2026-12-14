@@ -12,7 +12,7 @@ from aiogram import Bot, Dispatcher, F
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
 from aiogram.exceptions import TelegramBadRequest
-from aiogram.filters import Command, CommandStart
+from aiogram.filters import CommandStart
 from aiogram.types import CallbackQuery, FSInputFile, InlineKeyboardButton, InlineKeyboardMarkup, Message
 from dotenv import load_dotenv
 
@@ -167,14 +167,6 @@ async def cmd_start(message: Message) -> None:
         f"{menu_header(part, mode)}\nНапиши номер страницы (напр. <code>144</code>) или выбери ниже:",
         reply_markup=build_main_keyboard(uid, offset),
     )
-
-
-@dp.message(Command("mode"))
-async def cmd_mode(message: Message) -> None:
-    uid = message.from_user.id
-    new_mode = prefs.toggle_mode(uid)
-    part = prefs.get_part(uid)
-    await message.answer(menu_header(part, new_mode), reply_markup=build_main_keyboard(uid, 0))
 
 
 @dp.callback_query(F.data == "noop")
